@@ -4,8 +4,13 @@ A personal macOS menu bar app that warms and dims the screen.
 
 - Warmth from 6500K down to 500K, with seven presets
 - Software dimming below the system minimum
-- Evening schedule that ramps warmth gradually
-- Flicker-Free mode: holds the backlight at full and dims in software
+- Evening schedule that ramps warmth gradually, at set times or following sunset and sunrise (estimated from your time zone)
+- Evening dimming that eases in with the warmth, down to a night brightness you set. Change the brightness in the evening and your choice holds until morning
+- Learn My Brightness: notes the levels you pick through the day (on this Mac only) and, after about a week, eases brightness along the curve they form. The curve follows local sunrise and sunset, so it shifts with season and place. Your own changes always hold until the next evening or morning. Needs Flicker-Free
+- Day and night map in Schedule: your sunrise and sunset, with land and bars in the warmth and brightness Ember will use at each hour
+- Pause warmth for an hour or until morning, or keep normal colours in chosen apps (right-click the icon, or use the "…" button)
+- Shortcuts: ⌃⌥⌘E turns Ember on or off, ⌃⌥⌘P pauses warmth for an hour
+- Flicker-Free mode: holds the backlight near full and dims in software. The brightness keys and Control Center adjust Ember's brightness; auto-brightness is switched off while it holds and restored afterwards
 - Anti-Dithering: switches off temporal dithering on Apple Silicon
 
 Flicker-Free and Anti-Dithering use undocumented macOS calls and may break with a macOS update.

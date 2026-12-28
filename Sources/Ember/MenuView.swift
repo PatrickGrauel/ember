@@ -2,6 +2,9 @@ import SwiftUI
 
 struct MenuView: View {
     @ObservedObject var engine: Engine
+    var showOptions: () -> Void = {}
+    /// In Schedule the display switches fold away, to leave room for the map.
+    @State var showDisplay = false
 
     private var glow: Color {
         engine.enabled ? Color(kelvin: engine.currentKelvin) : Color.white.opacity(0.5)
@@ -16,7 +19,8 @@ struct MenuView: View {
                 SegmentedPicker(selection: $engine.mode)
                 if engine.mode == .manual { manual } else { schedule }
                 brightness
-                displayCard
+                if engine.mode == .schedule { displayDisclosure }
+                if engine.mode == .manual || showDisplay { displayCard }
             }
             .disabled(!engine.enabled)
             .opacity(engine.enabled ? 1 : 0.38)
@@ -59,7 +63,7 @@ struct MenuView: View {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(Theme.secondary)
             Toggle("Enabled", isOn: $engine.enabled)
-                .toggleStyle(SwitchStyle())
+                .toggleStyle(SwitchStyle(label: "Enabled"))
                 .labelsHidden()
         }
     }
@@ -83,6 +87,10 @@ struct MenuView: View {
 
     private var statusLine: String {
         guard engine.enabled else { return "Screen is back to normal" }
+        if let until = engine.pausedUntil, until > Date() {
+            return "Warmth paused until \(until.formatted(date: .omitted, time: .shortened))"
+        }
+        if engine.frontAppExcluded { return "Normal colours in \(engine.frontApp?.localizedName ?? "this app")" }
         switch engine.mode {
         case .manual:
             if let preset = Preset.all.first(where: { $0.kelvin == engine.warmth }) {
@@ -91,9 +99,9 @@ struct MenuView: View {
             return "Custom warmth"
         case .schedule:
             switch engine.schedulePhase(at: Date()) {
-            case .day: return "Day · warming starts at \(TimeStepper.format(engine.eveningStart))"
+            case .day: return "Day · warming starts at \(TimeStepper.format(engine.warmingStart))"
             case .warming: return "Warming · fully warm by \(TimeStepper.format(engine.nightFull))"
-            case .night: return "Night · back to day at \(TimeStepper.format(engine.morning))"
+            case .night: return "Night · back to day at \(TimeStepper.format(engine.dayStart))"
             }
         }
     }
@@ -104,7 +112,10 @@ struct MenuView: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(spacing: 6) {
                 SectionLabel(title: "Warmth", value: "\(Int(engine.warmth))K")
-                TrackSlider(value: warmthBinding(\.warmth), track: WarmthScale.gradient)
+                TrackSlider(
+                    value: warmthBinding(\.warmth), track: WarmthScale.gradient,
+                    accessibilityLabel: "Warmth", accessibilityValue: "\(Int(engine.warmth)) kelvin"
+                )
             }
             HStack(alignment: .top, spacing: 0) {
                 ForEach(Preset.all) { preset in
@@ -143,23 +154,101 @@ struct MenuView: View {
 
     private var schedule: some View {
         VStack(alignment: .leading, spacing: 12) {
-            timeline
+            if let place = engine.place { SunMap(engine: engine, place: place) } else { timeline }
+            if !showDisplay { scheduleDetails }
+        }
+    }
+
+    private var displayDisclosure: some View {
+        Button { showDisplay.toggle() } label: {
+            HStack(spacing: 6) {
+                Text("Display and learning")
+                    .font(.system(size: 12, weight: .medium))
+                Spacer()
+                Image(systemName: showDisplay ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .foregroundStyle(Theme.secondary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(showDisplay ? "Expanded" : "Collapsed")
+    }
+
+    private var scheduleDetails: some View {
+        VStack(alignment: .leading, spacing: 12) {
             Card {
                 VStack(spacing: 10) {
-                    TimeStepper(title: "Start warming", symbol: "sunset", minutes: $engine.eveningStart)
+                    if engine.followSunAvailable {
+                        HStack(spacing: 8) {
+                            Image(systemName: "sun.horizon")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Theme.secondary)
+                                .frame(width: 16)
+                            Text("Follow sunset and sunrise")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Theme.primary)
+                            Spacer()
+                            Toggle("Follow sunset and sunrise", isOn: $engine.followSun)
+                                .toggleStyle(SwitchStyle(label: "Follow sunset and sunrise"))
+                                .labelsHidden()
+                        }
+                    }
+                    // While following the sun, the map shows these two.
+                    if !sunSetsTimes {
+                        TimeStepper(title: "Start warming", symbol: "sunset", minutes: $engine.eveningStart)
+                    }
                     TimeStepper(title: "Fully warm by", symbol: "moon", minutes: $engine.nightFull)
-                    TimeStepper(title: "Back to day", symbol: "sunrise", minutes: $engine.morning)
+                    if !sunSetsTimes {
+                        TimeStepper(title: "Back to day", symbol: "sunrise", minutes: $engine.morning)
+                    }
                 }
             }
             VStack(spacing: 6) {
                 SectionLabel(title: "Day", value: "\(Int(engine.dayKelvin))K")
-                TrackSlider(value: warmthBinding(\.dayKelvin), track: WarmthScale.gradient)
+                TrackSlider(
+                    value: warmthBinding(\.dayKelvin), track: WarmthScale.gradient,
+                    accessibilityLabel: "Day warmth", accessibilityValue: "\(Int(engine.dayKelvin)) kelvin"
+                )
             }
             VStack(spacing: 6) {
                 SectionLabel(title: "Night", value: "\(Int(engine.nightKelvin))K")
-                TrackSlider(value: warmthBinding(\.nightKelvin), track: WarmthScale.gradient)
+                TrackSlider(
+                    value: warmthBinding(\.nightKelvin), track: WarmthScale.gradient,
+                    accessibilityLabel: "Night warmth", accessibilityValue: "\(Int(engine.nightKelvin)) kelvin"
+                )
             }
+            if !engine.learningActive { nightBrightness }
         }
+    }
+
+    private var sunSetsTimes: Bool { engine.followSun && engine.place != nil }
+
+    private var nightBrightness: some View {
+            VStack(spacing: 6) {
+                SectionLabel(title: "Night brightness", value: nightShareText)
+                TrackSlider(
+                    value: Binding(
+                        get: { (engine.nightShare - 0.1) / 0.9 },
+                        set: { engine.nightShare = ((0.1 + $0 * 0.9) * 100).rounded() / 100 }
+                    ),
+                    track: Color.white.opacity(0.85),
+                    accessibilityLabel: "Night brightness", accessibilityValue: nightShareText,
+                    showsProgress: true
+                )
+            }
+    }
+
+    private var learningText: String {
+        guard engine.learningAvailable else { return "Needs Flicker-Free" }
+        guard engine.learning else { return "Sets brightness from your habits" }
+        if engine.habitsReady { return "Setting brightness from \(engine.habits.choices.count) choices" }
+        let count = engine.habits.choices.count
+        guard count > 0 else { return "Adjust brightness as usual to start" }
+        let day = engine.habits.day(at: Date())
+        return day <= Habits.daysNeeded
+            ? "Learning · day \(day) of \(Habits.daysNeeded), \(count) noted"
+            : "Learning · \(count) noted, needs a few more"
     }
 
     /// The next 24 hours of the schedule as a strip of colour, with a marker for now.
@@ -198,19 +287,34 @@ struct MenuView: View {
 
     // MARK: Brightness and display
 
+    private var nightShareText: String {
+        engine.nightShare >= 1 ? "Same as day" : "\(Int((engine.nightShare * 100).rounded()))% of day"
+    }
+
+    private var brightnessText: String {
+        let percent = "\(Int((engine.level * 100).rounded()))%"
+        if engine.activeChoice != nil {
+            return percent + (engine.schedulePhase(at: Date()) == .day ? " until evening" : " until morning")
+        }
+        if engine.learningActive { return percent + " learned" }
+        return percent + (engine.flickerFree ? "" : " of macOS level")
+    }
+
     private var brightness: some View {
         VStack(spacing: 6) {
-            SectionLabel(title: "Brightness", value: "\(Int((engine.brightness * 100).rounded()))%")
+            SectionLabel(title: "Brightness", value: brightnessText)
             HStack(spacing: 8) {
                 Image(systemName: "sun.min.fill")
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.secondary)
                 TrackSlider(
                     value: Binding(
-                        get: { (engine.brightness - 0.1) / 0.9 },
-                        set: { engine.brightness = 0.1 + $0 * 0.9 }
+                        get: { (engine.level - 0.1) / 0.9 },
+                        set: { engine.chooseLevel(0.1 + $0 * 0.9) }
                     ),
                     track: Color.white.opacity(0.85),
+                    accessibilityLabel: "Brightness",
+                    accessibilityValue: "\(Int((engine.level * 100).rounded())) percent",
                     showsProgress: true
                 )
                 Image(systemName: "sun.max.fill")
@@ -227,17 +331,25 @@ struct MenuView: View {
                     symbol: "waveform.path",
                     title: "Flicker-Free",
                     detail: engine.flickerFreeAvailable
-                        ? "Holds the backlight at full and dims in software"
+                        ? "Dims in software, keys still work"
                         : "Needs a built-in display",
                     available: engine.flickerFreeAvailable,
                     isOn: Binding(get: { engine.flickerFree }, set: { engine.setFlickerFree($0) })
                 )
                 Rectangle().fill(Theme.stroke).frame(height: 0.5)
                 featureRow(
+                    symbol: "brain",
+                    title: "Learn My Brightness",
+                    detail: learningText,
+                    available: engine.learningAvailable,
+                    isOn: Binding(get: { engine.learning }, set: { engine.setLearning($0) })
+                )
+                Rectangle().fill(Theme.stroke).frame(height: 0.5)
+                featureRow(
                     symbol: "square.grid.3x3.fill",
                     title: "Anti-Dithering",
                     detail: engine.antiDitheringAvailable
-                        ? "Stops the rapid pixel shimmer used to fake colours"
+                        ? "Stops rapid pixel shimmer"
                         : "Not supported on this Mac",
                     available: engine.antiDitheringAvailable,
                     isOn: Binding(get: { engine.antiDithering }, set: { engine.setAntiDithering($0) })
@@ -265,7 +377,7 @@ struct MenuView: View {
             }
             Spacer(minLength: 4)
             Toggle(title, isOn: isOn)
-                .toggleStyle(SwitchStyle())
+                .toggleStyle(SwitchStyle(label: title))
                 .labelsHidden()
         }
         .disabled(!available)
@@ -291,6 +403,17 @@ struct MenuView: View {
             }
             .buttonStyle(.plain)
             Spacer()
+            Button(action: showOptions) {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Theme.secondary)
+                    .frame(width: 30, height: 22)
+                    .background(Capsule().fill(Color.white.opacity(0.08)))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("Pause warmth, app exceptions and shortcuts")
+            .accessibilityLabel("More options")
             Button {
                 NSApplication.shared.terminate(nil)
             } label: {

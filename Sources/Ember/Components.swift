@@ -42,6 +42,9 @@ enum WarmthScale {
 struct TrackSlider<Track: ShapeStyle>: View {
     @Binding var value: Double
     var track: Track
+    var accessibilityLabel: String
+    var accessibilityValue: String
+    var step: Double = 0.01
     /// Dims the part of the track to the right of the thumb.
     var showsProgress = false
 
@@ -80,26 +83,42 @@ struct TrackSlider<Track: ShapeStyle>: View {
             )
         }
         .frame(height: 24)
+        .accessibilityElement()
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(accessibilityValue)
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: value = min(value + step, 1)
+            case .decrement: value = max(value - step, 0)
+            @unknown default: break
+            }
+        }
     }
 }
 
 struct SwitchStyle: ToggleStyle {
     var tint: Color = Theme.accent
+    var label: String
 
     func makeBody(configuration: Configuration) -> some View {
-        Capsule()
-            .fill(configuration.isOn ? tint : Color.white.opacity(0.16))
-            .frame(width: 38, height: 22)
-            .overlay(alignment: configuration.isOn ? .trailing : .leading) {
-                Circle()
-                    .fill(Color.white)
-                    .padding(2)
-                    .shadow(color: .black.opacity(0.3), radius: 1.5, y: 0.5)
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            Capsule()
+                .fill(configuration.isOn ? tint : Color.white.opacity(0.16))
+                .frame(width: 38, height: 22)
+                .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+                    Circle()
+                        .fill(Color.white)
+                        .padding(2)
+                        .shadow(color: .black.opacity(0.3), radius: 1.5, y: 0.5)
+                }
+                .animation(.easeOut(duration: 0.16), value: configuration.isOn)
+                .contentShape(Capsule())
             }
-            .animation(.easeOut(duration: 0.16), value: configuration.isOn)
-            .contentShape(Capsule())
-            .onTapGesture { configuration.isOn.toggle() }
-            .accessibilityAddTraits(.isButton)
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityValue(configuration.isOn ? "On" : "Off")
     }
 }
 
@@ -110,22 +129,24 @@ struct SegmentedPicker: View {
     var body: some View {
         HStack(spacing: 0) {
             ForEach(Mode.allCases) { mode in
-                Text(mode.title)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(selection == mode ? Theme.primary : Theme.secondary)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 26)
-                    .background {
-                        if selection == mode {
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(Color.white.opacity(0.14))
-                                .matchedGeometryEffect(id: "selection", in: namespace)
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) { selection = mode }
+                } label: {
+                    Text(mode.title)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(selection == mode ? Theme.primary : Theme.secondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 30)
+                        .background {
+                            if selection == mode {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(Color.white.opacity(0.14))
+                                    .matchedGeometryEffect(id: "selection", in: namespace)
+                            }
                         }
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        withAnimation(.easeOut(duration: 0.18)) { selection = mode }
-                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(selection == mode ? "Selected" : "")
             }
         }
         .padding(3)
@@ -192,6 +213,7 @@ struct TimeStepper: View {
                 .frame(width: 42)
             stepButton("plus", by: 15)
         }
+        .frame(height: 20)
     }
 
     private func stepButton(_ symbol: String, by delta: Int) -> some View {

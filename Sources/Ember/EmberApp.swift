@@ -19,6 +19,21 @@ final class MenuHostingController: NSHostingController<MenuView> {
     }
 }
 
+/// A menu item that runs a closure.
+final class ActionItem: NSMenuItem {
+    private let handler: () -> Void
+
+    init(title: String, handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(title: title, action: #selector(run), keyEquivalent: "")
+        target = self
+    }
+
+    required init(coder: NSCoder) { fatalError("not used") }
+
+    @objc private func run() { handler() }
+}
+
 /// The menu bar icon and its popover. A popover follows the size of its content,
 /// so switching between Manual and Schedule resizes it instead of clipping.
 @MainActor
@@ -26,19 +41,23 @@ final class StatusController: NSObject {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     let popover = NSPopover()
     let host: MenuHostingController
+    private let engine: Engine
     private var cancellables: Set<AnyCancellable> = []
 
     init(engine: Engine) {
+        self.engine = engine
         host = MenuHostingController(rootView: MenuView(engine: engine))
         host.sizingOptions = [.preferredContentSize]
         super.init()
+        host.rootView.showOptions = { [weak self] in self?.showOptions() }
 
         popover.contentViewController = host
         popover.behavior = .transient
         popover.appearance = NSAppearance(named: .darkAqua)
 
         item.button?.target = self
-        item.button?.action = #selector(toggle)
+        item.button?.action = #selector(clicked)
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         engine.$enabled
             .sink { [weak self] enabled in
                 self?.item.button?.image = NSImage(
@@ -46,6 +65,65 @@ final class StatusController: NSObject {
                     accessibilityDescription: "Ember")
             }
             .store(in: &cancellables)
+    }
+
+    @objc private func clicked() {
+        let event = NSApp.currentEvent
+        if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
+            showOptions()
+        } else {
+            toggle()
+        }
+    }
+
+    /// Quick options, from a right-click on the icon or the "…" button.
+    private func showOptions() {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        func add(_ title: String, checked: Bool = false, key: String = "", _ action: @escaping () -> Void) {
+            let entry = ActionItem(title: title, handler: action)
+            entry.state = checked ? .on : .off
+            if !key.isEmpty, engine.shortcutsEnabled {
+                entry.keyEquivalent = key
+                entry.keyEquivalentModifierMask = [.control, .option, .command]
+            }
+            menu.addItem(entry)
+        }
+        let engine = engine
+        add(engine.enabled ? "Turn Ember Off" : "Turn Ember On", key: "e") { engine.enabled.toggle() }
+        menu.addItem(.separator())
+        if engine.pausedUntil != nil {
+            add("Resume Warmth", key: "p") { engine.pause(until: nil) }
+        } else {
+            add("Pause Warmth for 1 Hour", key: "p") { engine.togglePause() }
+            add("Pause Warmth Until Morning") { engine.pauseUntilMorning() }
+        }
+        if engine.frontApp?.bundleIdentifier != nil, let name = engine.frontApp?.localizedName {
+            add("Normal Colours in \(name)", checked: engine.frontAppExcluded) { engine.toggleFrontAppExcluded() }
+        }
+        if engine.activeChoice != nil {
+            add("Resume Automatic Brightness") { engine.resumeAutomaticBrightness() }
+        }
+        menu.addItem(.separator())
+        add("Keyboard Shortcuts", checked: engine.shortcutsEnabled) {
+            engine.setShortcutsEnabled(!engine.shortcutsEnabled)
+        }
+        if !engine.habits.choices.isEmpty {
+            add("Forget Learned Brightness…") { [weak self] in self?.confirmForget() }
+        }
+        add("Quit Ember") { NSApp.terminate(nil) }
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+
+    private func confirmForget() {
+        let alert = NSAlert()
+        alert.messageText = "Forget learned brightness?"
+        alert.informativeText = "This deletes the \(engine.habits.choices.count) brightness choices "
+            + "Ember has noted. It can't be undone."
+        alert.addButton(withTitle: "Forget").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn { engine.forgetHabits() }
     }
 
     @objc func toggle() {
@@ -102,8 +180,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     private func snapshot(to path: String, mode: Mode) {
         let engine = Engine.shared
-        engine.loadPreview(mode: mode)
-        let renderer = ImageRenderer(content: MenuView(engine: engine))
+        // "learned" fills in a week of made-up choices.
+        var habits = Habits()
+        if CommandLine.arguments.contains("learned") {
+            for day in (0..<9).reversed() {
+                for (minute, level) in [(540.0, 0.7), (840, 0.85), (1200, 0.45), (1380, 0.25)] {
+                    let date = Calendar.current.startOfDay(for: Date()).addingTimeInterval(Double(-day) * 86400 + minute * 60)
+                    habits.record(level, at: date, minute: minute)
+                }
+            }
+        }
+        engine.loadPreview(mode: mode, habits: habits)
+        let renderer = ImageRenderer(content: MenuView(
+            engine: engine, showDisplay: CommandLine.arguments.contains("expanded")))
         renderer.scale = 2
         guard let image = renderer.nsImage,
               let tiff = image.tiffRepresentation,

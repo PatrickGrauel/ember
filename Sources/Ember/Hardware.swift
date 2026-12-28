@@ -21,6 +21,39 @@ enum Backlight {
     private static let getFn: GetFn? = symbol("DisplayServicesGetBrightness")
     private static let setFn: SetFn? = symbol("DisplayServicesSetBrightness")
 
+    private typealias AutoGetFn = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Bool>) -> Int32
+    private typealias AutoSetFn = @convention(c) (CGDirectDisplayID, Bool) -> Int32
+    private typealias ObserveFn = @convention(c) (CGDirectDisplayID, UnsafeRawPointer?, CFNotificationCallback) -> Int32
+
+    private static let autoGetFn: AutoGetFn? = symbol("DisplayServicesAmbientLightCompensationEnabled")
+    private static let autoSetFn: AutoSetFn? = symbol("DisplayServicesEnableAmbientLightCompensation")
+    private static let observeFn: ObserveFn? = symbol("DisplayServicesRegisterForBrightnessChangeNotifications")
+    private static var observedDisplay: CGDirectDisplayID?
+
+    /// Whether macOS is adjusting the backlight to the room, or nil if that can't be read.
+    static func autoBrightness() -> Bool? {
+        guard let autoGetFn, let id = builtinDisplay else { return nil }
+        var on = false
+        return autoGetFn(id, &on) == 0 ? on : nil
+    }
+
+    @discardableResult
+    static func setAutoBrightness(_ on: Bool) -> Bool {
+        guard let autoSetFn, let id = builtinDisplay else { return false }
+        return autoSetFn(id, on) == 0
+    }
+
+    /// Reports every backlight change to the engine: brightness keys, Control Center, and our own.
+    @MainActor
+    static func observeChanges() {
+        guard let observeFn, let id = builtinDisplay, id != observedDisplay else { return }
+        let result = observeFn(id, UnsafeRawPointer(bitPattern: UInt(id)), { _, _, _, _, _ in
+            // Delivered on a background thread.
+            DispatchQueue.main.async { Engine.shared.backlightChanged() }
+        })
+        if result == 0 { observedDisplay = id }
+    }
+
     private static var builtinDisplay: CGDirectDisplayID? {
         var count: UInt32 = 0
         guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return nil }
@@ -50,6 +83,11 @@ enum Backlight {
 /// Apple Silicon display pipelines, controlled through the framebuffer's
 /// `enableDither` registry property. Undocumented; resets on reboot.
 enum Dithering {
+    struct State {
+        let registryID: UInt64
+        let enabled: Bool
+    }
+
     private static let key = "enableDither" as CFString
     // Common ancestor of AppleCLCD2 and IOMobileFramebufferShim, so each
     // framebuffer is visited once whichever subclass the Mac uses.
@@ -86,6 +124,31 @@ enum Dithering {
         var dithering = false
         forEachFramebuffer { if read($0) == true { dithering = true } }
         return dithering
+    }
+
+    /// Captures each framebuffer separately so mixed initial states can be restored.
+    static func snapshot() -> [State] {
+        var states: [State] = []
+        forEachFramebuffer { service in
+            guard let enabled = read(service) else { return }
+            var registryID: UInt64 = 0
+            guard IORegistryEntryGetRegistryEntryID(service, &registryID) == KERN_SUCCESS else { return }
+            states.append(State(registryID: registryID, enabled: enabled))
+        }
+        return states
+    }
+
+    /// Restores only framebuffer entries that still exist.
+    static func restore(_ states: [State]) {
+        guard !states.isEmpty else { return }
+        let saved = Dictionary(uniqueKeysWithValues: states.map { ($0.registryID, $0.enabled) })
+        forEachFramebuffer { service in
+            var registryID: UInt64 = 0
+            guard IORegistryEntryGetRegistryEntryID(service, &registryID) == KERN_SUCCESS,
+                  let enabled = saved[registryID] else { return }
+            let value: CFBoolean = enabled ? kCFBooleanTrue : kCFBooleanFalse
+            IORegistryEntrySetCFProperty(service, key, value)
+        }
     }
 
     /// Returns true if every framebuffer accepted the change.
