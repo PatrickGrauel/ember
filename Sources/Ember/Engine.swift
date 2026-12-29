@@ -117,6 +117,10 @@ final class Engine: ObservableObject {
     /// Switch off the display's temporal dithering.
     @Published private(set) var antiDithering: Bool
 
+    /// True from the very first launch until the setup guide has been finished or closed.
+    private(set) var guidePending: Bool
+    var guideOpen = false
+
     let flickerFreeAvailable: Bool
     let antiDitheringAvailable: Bool
 
@@ -155,6 +159,8 @@ final class Engine: ObservableObject {
 
     private init() {
         let d = UserDefaults.standard
+        // Settings are only written once something changes, so none at all means a first run.
+        guidePending = d.bool(forKey: "guidePending") || d.object(forKey: "enabled") == nil
         d.register(defaults: [
             "enabled": true,
             "mode": Mode.manual.rawValue,
@@ -218,6 +224,7 @@ final class Engine: ObservableObject {
         Backlight.observeChanges()
         syncHardware()
         retarget(animated: false)
+        if guidePending { defaults.set(true, forKey: "guidePending") }
         if shortcutsEnabled { shortcuts.enable() }
         finder.onPlace = { [weak self] in self?.moved(to: $0) }
         finder.onAccess = { [weak self] in self?.accessChanged($0) }
@@ -320,8 +327,18 @@ final class Engine: ObservableObject {
 
     /// Called when the map is on show, so the question comes with its reason in view.
     func askForLocationOnce() {
-        guard started, mode == .schedule, locationAccess == .notAsked else { return }
+        guard started, mode == .schedule, locationAccess == .notAsked, !guideOpen,
+              !defaults.bool(forKey: "locationSkipped") else { return }
         finder.ask()
+    }
+
+    func guideClosed() {
+        guideOpen = false
+        guidePending = false
+        defaults.set(false, forKey: "guidePending")
+        // Passing over the question is an answer; "Use my location" stays in the menu.
+        if locationAccess == .notAsked { defaults.set(true, forKey: "locationSkipped") }
+        save()
     }
 
     func useMyLocation() {
@@ -703,7 +720,7 @@ final class Engine: ObservableObject {
     /// Nil where the sun doesn't rise or set today; the set times apply then.
     var sunTimes: (rise: Int, set: Int)? { followSun ? localSun : nil }
 
-    private var localSun: (rise: Int, set: Int)? {
+    var localSun: (rise: Int, set: Int)? {
         guard let place else { return nil }
         let day = Calendar.current.startOfDay(for: Date())
         if let sunCache, sunCache.day == day { return sunCache.times }

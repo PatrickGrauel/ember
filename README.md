@@ -16,6 +16,8 @@ A personal macOS menu bar app that warms and dims the screen.
 
 Flicker-Free and Anti-Dithering use undocumented macOS calls and may break with a macOS update.
 
+A short setup guide opens the first time you run Ember. You can reopen it from the "…" menu.
+
 ## Build
 
 ```bash

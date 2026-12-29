@@ -42,6 +42,7 @@ final class StatusController: NSObject {
     let popover = NSPopover()
     let host: MenuHostingController
     private let engine: Engine
+    private lazy var guide = GuideWindow(engine: engine) { [weak self] in self?.show() }
     private var cancellables: Set<AnyCancellable> = []
 
     init(engine: Engine) {
@@ -76,6 +77,11 @@ final class StatusController: NSObject {
         }
     }
 
+    func showGuide() {
+        popover.performClose(nil)
+        guide.show()
+    }
+
     /// Quick options, from a right-click on the icon or the "…" button.
     private func showOptions() {
         let menu = NSMenu()
@@ -108,6 +114,7 @@ final class StatusController: NSObject {
         add("Keyboard Shortcuts", checked: engine.shortcutsEnabled) {
             engine.setShortcutsEnabled(!engine.shortcutsEnabled)
         }
+        add("Setup Guide…") { [weak self] in self?.showGuide() }
         if !engine.habits.choices.isEmpty {
             add("Forget Learned Brightness…") { [weak self] in self?.confirmForget() }
         }
@@ -172,6 +179,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         status = StatusController(engine: Engine.shared)
         Engine.shared.start()
+        if Engine.shared.guidePending { status?.showGuide() }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        GuideWindow.quitting = true
+        return .terminateNow
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -192,8 +205,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         engine.loadPreview(mode: mode, habits: habits)
-        let renderer = ImageRenderer(content: MenuView(
-            engine: engine, showDisplay: CommandLine.arguments.contains("expanded")))
+        let args = CommandLine.arguments
+        // "guide 2" draws that page of the setup guide instead of the menu.
+        let page = args.firstIndex(of: "guide").flatMap { args.count > $0 + 1 ? Int(args[$0 + 1]) : nil }
+        let content = page.flatMap(Guide.Step.init).map { AnyView(Guide(engine: engine, step: $0)) }
+            ?? AnyView(MenuView(engine: engine, showDisplay: args.contains("expanded")))
+        let renderer = ImageRenderer(content: content)
         renderer.scale = 2
         guard let image = renderer.nsImage,
               let tiff = image.tiffRepresentation,
@@ -239,12 +256,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+/// Started by hand rather than through a SwiftUI `App`, whose required scene
+/// would open an empty window at launch.
 @main
-struct EmberApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+enum EmberApp {
+    @MainActor private static let delegate = AppDelegate()
 
-    var body: some Scene {
-        // The interface lives in the menu bar popover; this scene only satisfies SwiftUI.
-        Settings { EmptyView() }
+    @MainActor static func main() {
+        let app = NSApplication.shared
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        app.run()
     }
 }
