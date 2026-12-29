@@ -3,14 +3,24 @@ import SwiftUI
 struct MenuView: View {
     @ObservedObject var engine: Engine
     var showOptions: () -> Void = {}
-    /// In Schedule the display switches fold away, to leave room for the map.
-    @State var showDisplay = false
+    var openGuide: () -> Void = {}
+    var forgetHabits: () -> Void = {}
 
     private var glow: Color {
         engine.enabled ? Color(kelvin: engine.currentKelvin) : Theme.secondary
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if engine.settingsOpen { settings } else { main }
+        }
+        .shadow(color: Theme.halo, radius: 2)
+        .padding(16)
+        .frame(width: Theme.width)
+        .background(background)
+    }
+
+    private var main: some View {
         VStack(alignment: .leading, spacing: 16) {
             header
             hero
@@ -19,17 +29,12 @@ struct MenuView: View {
                 SegmentedPicker(selection: $engine.mode)
                 if engine.mode == .manual { manual } else { schedule }
                 brightness
-                if engine.mode == .schedule { displayDisclosure }
-                if engine.mode == .manual || showDisplay { displayCard }
             }
             .disabled(!engine.enabled)
             .opacity(engine.enabled ? 1 : 0.38)
 
             footer
         }
-        .padding(16)
-        .frame(width: Theme.width)
-        .background(background)
     }
 
     private var background: some View {
@@ -66,6 +71,98 @@ struct MenuView: View {
             Toggle("Enabled", isOn: $engine.enabled)
                 .toggleStyle(SwitchStyle(label: "Enabled"))
                 .labelsHidden()
+            Button { engine.settingsOpen = true } label: {
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Theme.secondary)
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Settings")
+            .accessibilityLabel("Settings")
+        }
+    }
+
+    // MARK: Settings
+
+    @ViewBuilder private var settings: some View {
+        Button { engine.settingsOpen = false } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "chevron.left").font(.system(size: 12, weight: .semibold))
+                Text("Settings").font(.system(size: 14, weight: .semibold))
+                Spacer()
+            }
+            .foregroundStyle(Theme.primary)
+            .frame(height: 26)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Back")
+
+        VStack(spacing: 8) {
+            SectionLabel(title: "Appearance")
+            looks
+        }
+        VStack(spacing: 8) {
+            SectionLabel(title: "Screen")
+            displayCard
+        }
+        VStack(spacing: 8) {
+            SectionLabel(title: "General")
+            Card {
+                VStack(spacing: 12) {
+                    featureRow(
+                        symbol: "power", title: "Launch at login", detail: "So Ember is there every evening",
+                        available: true,
+                        isOn: Binding(get: { engine.launchAtLogin }, set: { engine.setLaunchAtLogin($0) }))
+                    Rectangle().fill(Theme.stroke).frame(height: 0.5)
+                    featureRow(
+                        symbol: "keyboard", title: "Keyboard shortcuts", detail: "⌃⌥⌘E on or off, ⌃⌥⌘P pause",
+                        available: true,
+                        isOn: Binding(get: { engine.shortcutsEnabled }, set: { engine.setShortcutsEnabled($0) }))
+                }
+            }
+        }
+        HStack(spacing: 8) {
+            pill("Setup Guide", openGuide)
+            if !engine.habits.choices.isEmpty { pill("Forget Learned Brightness", forgetHabits) }
+        }
+    }
+
+    private func pill(_ title: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(Theme.secondary)
+                .padding(.horizontal, 10)
+                .frame(height: 22)
+                .background(Capsule().fill(Theme.fill))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var looks: some View {
+        HStack(spacing: 6) {
+            ForEach(Look.allCases, id: \.self) { look in
+                let selected = engine.look == look
+                Button { engine.look = look } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: look.symbol).font(.system(size: 14))
+                        Text(look.title).font(.system(size: 10, weight: .medium)).lineLimit(1)
+                    }
+                    .foregroundStyle(selected ? Theme.primary : Theme.secondary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.card))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(selected ? Theme.accent : Theme.stroke, lineWidth: 1))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
         }
     }
 
@@ -159,7 +256,7 @@ struct MenuView: View {
         VStack(alignment: .leading, spacing: 12) {
             if let place = engine.place { SunMap(engine: engine, place: place) } else { timeline }
             if engine.place != nil, engine.locationAccess != .allowed { locationNote }
-            if !showDisplay { scheduleDetails }
+            scheduleDetails
         }
     }
 
@@ -172,22 +269,6 @@ struct MenuView: View {
                 .foregroundStyle(Theme.accent)
         }
         .font(.system(size: 10.5))
-    }
-
-    private var displayDisclosure: some View {
-        Button { showDisplay.toggle() } label: {
-            HStack(spacing: 6) {
-                Text("Display and learning")
-                    .font(.system(size: 12, weight: .medium))
-                Spacer()
-                Image(systemName: showDisplay ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 10, weight: .semibold))
-            }
-            .foregroundStyle(Theme.secondary)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityValue(showDisplay ? "Expanded" : "Collapsed")
     }
 
     private var scheduleDetails: some View {
@@ -403,45 +484,11 @@ struct MenuView: View {
 
     private var footer: some View {
         HStack {
-            Button {
-                engine.setLaunchAtLogin(!engine.launchAtLogin)
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: engine.launchAtLogin ? "checkmark.square.fill" : "square")
-                        .font(.system(size: 12))
-                        .foregroundStyle(engine.launchAtLogin ? Theme.accent : Theme.secondary)
-                    Text("Launch at login")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Theme.secondary)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+            pill(engine.warmthPaused ? "Warmth Paused…" : "Pause…", showOptions)
+                .help("Pause warmth, or keep normal colours in an app")
             Spacer()
-            Button(action: showOptions) {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(Theme.secondary)
-                    .frame(width: 30, height: 22)
-                    .background(Capsule().fill(Theme.fill))
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .help("Pause warmth, app exceptions and shortcuts")
-            .accessibilityLabel("More options")
-            Button {
-                NSApplication.shared.terminate(nil)
-            } label: {
-                Text("Quit")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Theme.secondary)
-                    .padding(.horizontal, 10)
-                    .frame(height: 22)
-                    .background(Capsule().fill(Theme.fill))
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .keyboardShortcut("q")
+            pill("Quit") { NSApplication.shared.terminate(nil) }
+                .keyboardShortcut("q")
         }
     }
 

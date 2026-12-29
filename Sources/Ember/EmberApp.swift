@@ -12,16 +12,23 @@ final class MenuHostingController: NSHostingController<MenuView> {
 
     private var backdrop: NSView?
     /// Only a tint for glass, where the popover's own material shows through.
-    var glass = false { didSet { backdrop?.alphaValue = glass ? Theme.glassTint : 1 } }
+    var glass = false { didSet { applyGlass() } }
+
+    private func applyGlass() {
+        backdrop?.alphaValue = glass ? Theme.glassTint : 1
+        view.window?.contentView?.superview?.subviews.forEach { GlassBackground.clear($0, glass) }
+    }
 
     override func viewDidAppear() {
         super.viewDidAppear()
+        defer { applyGlass() }
         guard backdrop == nil, let frameView = view.window?.contentView?.superview else { return }
         let fill = Backdrop(frame: frameView.bounds)
         fill.wantsLayer = true
         fill.autoresizingMask = [.width, .height]
-        fill.alphaValue = glass ? Theme.glassTint : 1
-        frameView.addSubview(fill, positioned: .below, relativeTo: frameView.subviews.first)
+        // Above the glass that newer systems put here, and below the menu itself.
+        let content = frameView.subviews.first { view.isDescendant(of: $0) }
+        frameView.addSubview(fill, positioned: .below, relativeTo: content ?? frameView.subviews.first)
         backdrop = fill
     }
 }
@@ -58,6 +65,8 @@ final class StatusController: NSObject {
         host.sizingOptions = [.preferredContentSize]
         super.init()
         host.rootView.showOptions = { [weak self] in self?.showOptions() }
+        host.rootView.openGuide = { [weak self] in self?.showGuide() }
+        host.rootView.forgetHabits = { [weak self] in self?.confirmForget() }
 
         popover.contentViewController = host
         popover.behavior = .transient
@@ -91,6 +100,7 @@ final class StatusController: NSObject {
         if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
             showOptions()
         } else {
+            engine.settingsOpen = false
             toggle()
         }
     }
@@ -100,7 +110,7 @@ final class StatusController: NSObject {
         guide.show()
     }
 
-    /// Quick options, from a right-click on the icon or the "…" button.
+    /// Quick options, from a right-click on the icon or the "Pause…" button.
     private func showOptions() {
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -129,21 +139,9 @@ final class StatusController: NSObject {
             add("Resume Automatic Brightness") { engine.resumeAutomaticBrightness() }
         }
         menu.addItem(.separator())
-        add("Keyboard Shortcuts", checked: engine.shortcutsEnabled) {
-            engine.setShortcutsEnabled(!engine.shortcutsEnabled)
-        }
-        let looks = NSMenu()
-        for look in Look.allCases {
-            let entry = ActionItem(title: look.title) { engine.look = look }
-            entry.state = engine.look == look ? .on : .off
-            looks.addItem(entry)
-        }
-        let appearance = NSMenuItem(title: "Appearance", action: nil, keyEquivalent: "")
-        appearance.submenu = looks
-        menu.addItem(appearance)
-        add("Setup Guide…") { [weak self] in self?.showGuide() }
-        if !engine.habits.choices.isEmpty {
-            add("Forget Learned Brightness…") { [weak self] in self?.confirmForget() }
+        add("Settings…") { [weak self] in
+            engine.settingsOpen = true
+            if self?.popover.isShown == false { self?.show() }
         }
         add("Quit Ember") { NSApp.terminate(nil) }
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
@@ -236,7 +234,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // "guide 2" draws that page of the setup guide instead of the menu.
         let page = args.firstIndex(of: "guide").flatMap { args.count > $0 + 1 ? Int(args[$0 + 1]) : nil }
         let content = page.flatMap(Guide.Step.init).map { AnyView(Guide(engine: engine, step: $0)) }
-            ?? AnyView(MenuView(engine: engine, showDisplay: args.contains("expanded")))
+            ?? AnyView(MenuView(engine: engine))
+        engine.settingsOpen = args.contains("settings")
         let scheme: ColorScheme = args.contains("light") ? .light : .dark
         engine.look = scheme == .light ? .light : .dark
         NSApp.appearance = engine.look.appearance
@@ -258,6 +257,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         engine.loadPreview(mode: .manual)
         if let look = CommandLine.arguments.compactMap(Look.init).first { engine.look = look }
         let controller = StatusController(engine: engine)
+        engine.settingsOpen = CommandLine.arguments.contains("settings")
+        // "menu" also opens the options menu, the way its button does.
+        if CommandLine.arguments.contains("menu") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { controller.host.rootView.showOptions() }
+        }
         status = controller
 
         func report(_ label: String) {

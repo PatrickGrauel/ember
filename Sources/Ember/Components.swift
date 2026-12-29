@@ -13,6 +13,15 @@ enum Look: String, CaseIterable {
         }
     }
 
+    var symbol: String {
+        switch self {
+        case .system: return "circle.lefthalf.filled"
+        case .light: return "sun.max.fill"
+        case .dark: return "moon.fill"
+        case .glass: return "square.on.square"
+        }
+    }
+
     /// Nil follows the Mac, which glass does as well.
     var appearance: NSAppearance? {
         switch self {
@@ -28,8 +37,11 @@ enum Theme {
     static let backdrop = pick(dark: NSColor(red: 0.075, green: 0.066, blue: 0.062, alpha: 1),
                                light: NSColor(red: 0.98, green: 0.965, blue: 0.945, alpha: 1))
     static let background = Color(nsColor: backdrop)
-    /// How much of the background glass keeps, so text stays readable over any desktop.
-    static let glassTint: CGFloat = 0.5
+    /// How much of the background glass keeps: enough to read the menu over a busy window,
+    /// little enough to see through.
+    static let glassTint: CGFloat = 0.35
+    /// Set along with the look. Quiet text is stronger on glass.
+    static var onGlass = false
     static let card = ink(dark: 0.055, light: 0.045)
     static let stroke = ink(dark: 0.08, light: 0.10)
     /// Quiet buttons.
@@ -37,8 +49,10 @@ enum Theme {
     /// Switches that are off, dots that aren't current.
     static let idle = ink(dark: 0.17, light: 0.18)
     static let primary = ink(dark: 0.95, light: 0.88)
-    static let secondary = ink(dark: 0.55, light: 0.62)
-    static let tertiary = ink(dark: 0.32, light: 0.50)
+    static var secondary: Color { onGlass ? ink(dark: 0.86, light: 0.78) : ink(dark: 0.55, light: 0.62) }
+    static var tertiary: Color { onGlass ? ink(dark: 0.74, light: 0.68) : ink(dark: 0.32, light: 0.50) }
+    /// Lifts text off a busy desktop.
+    static var halo: Color { onGlass ? Color(nsColor: pick(dark: NSColor(white: 0, alpha: 0.45), light: NSColor(white: 1, alpha: 0.6))) : .clear }
     static let accent = Color(nsColor: pick(dark: NSColor(red: 1.0, green: 0.54, blue: 0.24, alpha: 1),
                                             light: NSColor(red: 0.78, green: 0.34, blue: 0.04, alpha: 1)))
     static let onAccent = Color(nsColor: pick(dark: NSColor(white: 0, alpha: 0.85), light: .white))
@@ -59,17 +73,36 @@ enum Theme {
     }
 }
 
-/// The blurred desktop behind a window, for the glass look.
+/// The desktop behind a window, for the glass look. Clear glass where macOS has it
+/// (26 and later), a blur before that.
 struct GlassBackground: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .popover
-        view.blendingMode = .behindWindow
-        view.state = .active
-        return view
+    func makeNSView(context: Context) -> NSView {
+        // The check keeps this building with older developer tools, which lack the class.
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView()
+            glass.style = .clear
+            glass.cornerRadius = 0
+            return glass
+        }
+        #endif
+        let blur = NSVisualEffectView()
+        blur.material = .popover
+        blur.blendingMode = .behindWindow
+        blur.state = .active
+        return blur
     }
 
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    /// Switches a glass view that macOS made, such as a popover's, between clear and regular.
+    static func clear(_ view: NSView, _ on: Bool) {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), let glass = view as? NSGlassEffectView {
+            glass.style = on ? .clear : .regular
+        }
+        #endif
+    }
 }
 
 extension Color {

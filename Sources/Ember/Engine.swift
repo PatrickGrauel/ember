@@ -104,7 +104,9 @@ final class Engine: ObservableObject {
     @Published private(set) var excludedApps: Set<String>
     @Published private(set) var frontApp: NSRunningApplication?
     @Published private(set) var shortcutsEnabled: Bool
-    @Published var look: Look { didSet { save() } }
+    /// Whether the menu shows its settings page.
+    @Published var settingsOpen = false
+    @Published var look: Look { willSet { Theme.onGlass = newValue == .glass } didSet { save() } }
     /// Where the sun is worked out for: the Mac's location, or its time zone's main city.
     @Published private(set) var place: Sun.Place?
     @Published private(set) var locationAccess = LocationFinder.Access.notAsked
@@ -199,7 +201,9 @@ final class Engine: ObservableObject {
         flickerFree = d.bool(forKey: "flickerFree") && flickerFreeAvailable
         antiDithering = d.bool(forKey: "antiDithering") && antiDitheringAvailable
         followSun = d.bool(forKey: "followSun")
-        look = Look(rawValue: d.string(forKey: "look") ?? "") ?? .dark
+        let savedLook = Look(rawValue: d.string(forKey: "look") ?? "") ?? .dark
+        look = savedLook
+        Theme.onGlass = savedLook == .glass
         place = Self.savedPlace() ?? Sun.place(for: .current)
         excludedApps = Set(d.stringArray(forKey: "excludedApps") ?? [])
         shortcutsEnabled = d.bool(forKey: "shortcutsEnabled")

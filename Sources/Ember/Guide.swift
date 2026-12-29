@@ -18,6 +18,7 @@ struct Guide: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             footer
         }
+        .shadow(color: Theme.halo, radius: 2)
         .padding(28)
         .frame(width: Self.size.width, height: Self.size.height)
         .background {
