@@ -161,7 +161,7 @@ struct SunMap: View {
         in context: inout GraphicsContext, size: CGSize, now: Double, plan: [(color: Color, level: Double)]
     ) {
         let top = mapHeight + 4
-        context.fill(Path(CGRect(x: 0, y: top, width: size.width, height: barHeight)), with: .color(.white.opacity(0.05)))
+        context.fill(Path(CGRect(x: 0, y: top, width: size.width, height: barHeight)), with: .color(Color(red: 0.11, green: 0.105, blue: 0.11)))
         let width = size.width / CGFloat(plan.count)
         for (index, slot) in plan.enumerated() {
             let height = barHeight * slot.level

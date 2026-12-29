@@ -20,8 +20,13 @@ struct Guide: View {
         }
         .padding(28)
         .frame(width: Self.size.width, height: Self.size.height)
-        .background(Theme.background)
-        .environment(\.colorScheme, .dark)
+        .background {
+            ZStack {
+                if engine.look == .glass { GlassBackground() }
+                Theme.background.opacity(engine.look == .glass ? Theme.glassTint : 1)
+            }
+            .ignoresSafeArea()
+        }
     }
 
     @ViewBuilder private var page: some View {
@@ -181,7 +186,7 @@ struct Guide: View {
             HStack(spacing: 6) {
                 ForEach(Step.allCases, id: \.rawValue) { dot in
                     Circle()
-                        .fill(dot == step ? Theme.accent : Color.white.opacity(0.18))
+                        .fill(dot == step ? Theme.accent : Theme.idle)
                         .frame(width: 6, height: 6)
                 }
             }
@@ -277,7 +282,7 @@ private struct FilledButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(Color.black.opacity(0.85))
+            .foregroundStyle(Theme.onAccent)
             .padding(.horizontal, 16)
             .frame(height: 30)
             .background(Capsule().fill(Theme.accent.opacity(configuration.isPressed ? 0.75 : 1)))
@@ -311,9 +316,9 @@ final class GuideWindow: NSObject, NSWindowDelegate {
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
             window.title = "Set Up Ember"
-            window.backgroundColor = NSColor(Theme.background)
+            window.isOpaque = false
+            window.backgroundColor = .clear
             window.isMovableByWindowBackground = true
-            window.appearance = NSAppearance(named: .darkAqua)
             window.isReleasedWhenClosed = false
             window.setContentSize(Guide.size)
             window.center()

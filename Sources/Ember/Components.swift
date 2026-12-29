@@ -1,14 +1,75 @@
 import SwiftUI
 
+/// How Ember's own windows look.
+enum Look: String, CaseIterable {
+    case system, light, dark, glass
+
+    var title: String {
+        switch self {
+        case .system: return "Match Mac"
+        case .light: return "Light"
+        case .dark: return "Dark"
+        case .glass: return "Glass"
+        }
+    }
+
+    /// Nil follows the Mac, which glass does as well.
+    var appearance: NSAppearance? {
+        switch self {
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        case .system, .glass: return nil
+        }
+    }
+}
+
+/// Colours that settle on a light or dark version wherever they are drawn.
 enum Theme {
-    static let background = Color(red: 0.075, green: 0.066, blue: 0.062)
-    static let card = Color.white.opacity(0.055)
-    static let stroke = Color.white.opacity(0.08)
-    static let primary = Color.white.opacity(0.95)
-    static let secondary = Color.white.opacity(0.55)
-    static let tertiary = Color.white.opacity(0.32)
-    static let accent = Color(red: 1.0, green: 0.54, blue: 0.24)
+    static let backdrop = pick(dark: NSColor(red: 0.075, green: 0.066, blue: 0.062, alpha: 1),
+                               light: NSColor(red: 0.98, green: 0.965, blue: 0.945, alpha: 1))
+    static let background = Color(nsColor: backdrop)
+    /// How much of the background glass keeps, so text stays readable over any desktop.
+    static let glassTint: CGFloat = 0.5
+    static let card = ink(dark: 0.055, light: 0.045)
+    static let stroke = ink(dark: 0.08, light: 0.10)
+    /// Quiet buttons.
+    static let fill = ink(dark: 0.09, light: 0.07)
+    /// Switches that are off, dots that aren't current.
+    static let idle = ink(dark: 0.17, light: 0.18)
+    static let primary = ink(dark: 0.95, light: 0.88)
+    static let secondary = ink(dark: 0.55, light: 0.62)
+    static let tertiary = ink(dark: 0.32, light: 0.50)
+    static let accent = Color(nsColor: pick(dark: NSColor(red: 1.0, green: 0.54, blue: 0.24, alpha: 1),
+                                            light: NSColor(red: 0.78, green: 0.34, blue: 0.04, alpha: 1)))
+    static let onAccent = Color(nsColor: pick(dark: NSColor(white: 0, alpha: 0.85), light: .white))
+    /// Brightness sliders: the filled part, and what covers the rest.
+    static let track = ink(dark: 0.85, light: 0.62)
+    static let trackCover = Color(nsColor: pick(dark: NSColor(white: 0, alpha: 0.62), light: NSColor(white: 1, alpha: 0.74)))
+    static let well = Color(nsColor: pick(dark: NSColor(white: 0, alpha: 0.35), light: NSColor(white: 0, alpha: 0.07)))
+    static let raised = Color(nsColor: pick(dark: NSColor(white: 1, alpha: 0.14), light: NSColor(white: 1, alpha: 0.95)))
     static let width: CGFloat = 340
+
+    private static func pick(dark: NSColor, light: NSColor) -> NSColor {
+        NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light }
+    }
+
+    /// White on dark, black on light.
+    private static func ink(dark: CGFloat, light: CGFloat) -> Color {
+        Color(nsColor: pick(dark: NSColor(white: 1, alpha: dark), light: NSColor(white: 0, alpha: light)))
+    }
+}
+
+/// The blurred desktop behind a window, for the glass look.
+struct GlassBackground: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .popover
+        view.blendingMode = .behindWindow
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
 extension Color {
@@ -62,12 +123,12 @@ struct TrackSlider<Track: ShapeStyle>: View {
                     .overlay(alignment: .trailing) {
                         if showsProgress {
                             Capsule()
-                                .fill(Color.black.opacity(0.62))
+                                .fill(Theme.trackCover)
                                 .frame(width: max(geo.size.width - x - thumb / 2, 0), height: trackHeight)
                         }
                     }
                     .clipShape(Capsule())
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
+                    .overlay(Capsule().strokeBorder(Theme.stroke, lineWidth: 0.5))
                 Circle()
                     .fill(Color.white)
                     .frame(width: thumb, height: thumb)
@@ -105,7 +166,7 @@ struct SwitchStyle: ToggleStyle {
             configuration.isOn.toggle()
         } label: {
             Capsule()
-                .fill(configuration.isOn ? tint : Color.white.opacity(0.16))
+                .fill(configuration.isOn ? tint : Theme.idle)
                 .frame(width: 38, height: 22)
                 .overlay(alignment: configuration.isOn ? .trailing : .leading) {
                     Circle()
@@ -140,7 +201,7 @@ struct SegmentedPicker: View {
                         .background {
                             if selection == mode {
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(Color.white.opacity(0.14))
+                                    .fill(Theme.raised)
                                     .matchedGeometryEffect(id: "selection", in: namespace)
                             }
                         }
@@ -150,7 +211,7 @@ struct SegmentedPicker: View {
             }
         }
         .padding(3)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.black.opacity(0.35)))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.well))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.stroke, lineWidth: 0.5))
     }
 }
@@ -224,7 +285,7 @@ struct TimeStepper: View {
                 .font(.system(size: 9, weight: .bold))
                 .foregroundStyle(Theme.secondary)
                 .frame(width: 20, height: 20)
-                .background(Circle().fill(Color.white.opacity(0.09)))
+                .background(Circle().fill(Theme.fill))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)

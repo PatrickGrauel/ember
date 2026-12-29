@@ -7,7 +7,7 @@ struct MenuView: View {
     @State var showDisplay = false
 
     private var glow: Color {
-        engine.enabled ? Color(kelvin: engine.currentKelvin) : Color.white.opacity(0.5)
+        engine.enabled ? Color(kelvin: engine.currentKelvin) : Theme.secondary
     }
 
     var body: some View {
@@ -30,12 +30,12 @@ struct MenuView: View {
         .padding(16)
         .frame(width: Theme.width)
         .background(background)
-        .environment(\.colorScheme, .dark)
     }
 
     private var background: some View {
         ZStack(alignment: .top) {
-            Theme.background
+            // For glass, the popover's own material and a light tint are already behind this.
+            if engine.look == .glass { Color.clear } else { Theme.background }
             // Ambient light in the colour that is on screen right now.
             Ellipse()
                 .fill(glow)
@@ -53,6 +53,7 @@ struct MenuView: View {
         HStack(spacing: 10) {
             Circle()
                 .fill(glow)
+                .overlay(Circle().strokeBorder(Theme.stroke, lineWidth: 1))
                 .frame(width: 12, height: 12)
                 .shadow(color: glow.opacity(0.9), radius: 6)
             Text("Ember")
@@ -138,7 +139,7 @@ struct MenuView: View {
                     .frame(width: 24, height: 24)
                     .overlay(Circle().strokeBorder(Color.black.opacity(0.15), lineWidth: 0.5))
                     .padding(3)
-                    .overlay(Circle().strokeBorder(selected ? Color.white : Color.clear, lineWidth: 1.5))
+                    .overlay(Circle().strokeBorder(selected ? Theme.primary : Color.clear, lineWidth: 1.5))
                 Text(preset.name)
                     .font(.system(size: 9, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? Theme.primary : Theme.secondary)
@@ -246,7 +247,7 @@ struct MenuView: View {
                         get: { (engine.nightShare - 0.1) / 0.9 },
                         set: { engine.nightShare = ((0.1 + $0 * 0.9) * 100).rounded() / 100 }
                     ),
-                    track: Color.white.opacity(0.85),
+                    track: Theme.track,
                     accessibilityLabel: "Night brightness", accessibilityValue: nightShareText,
                     showsProgress: true
                 )
@@ -278,7 +279,7 @@ struct MenuView: View {
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.stroke, lineWidth: 0.5))
                     RoundedRectangle(cornerRadius: 1.5)
                         .fill(Color.black)
                         .frame(width: 3, height: geo.size.height + 6)
@@ -326,7 +327,7 @@ struct MenuView: View {
                         get: { (engine.level - 0.1) / 0.9 },
                         set: { engine.chooseLevel(0.1 + $0 * 0.9) }
                     ),
-                    track: Color.white.opacity(0.85),
+                    track: Theme.track,
                     accessibilityLabel: "Brightness",
                     accessibilityValue: "\(Int((engine.level * 100).rounded())) percent",
                     showsProgress: true
@@ -422,7 +423,7 @@ struct MenuView: View {
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(Theme.secondary)
                     .frame(width: 30, height: 22)
-                    .background(Capsule().fill(Color.white.opacity(0.08)))
+                    .background(Capsule().fill(Theme.fill))
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
@@ -436,7 +437,7 @@ struct MenuView: View {
                     .foregroundStyle(Theme.secondary)
                     .padding(.horizontal, 10)
                     .frame(height: 22)
-                    .background(Capsule().fill(Color.white.opacity(0.08)))
+                    .background(Capsule().fill(Theme.fill))
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)

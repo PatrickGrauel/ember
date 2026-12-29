@@ -104,6 +104,7 @@ final class Engine: ObservableObject {
     @Published private(set) var excludedApps: Set<String>
     @Published private(set) var frontApp: NSRunningApplication?
     @Published private(set) var shortcutsEnabled: Bool
+    @Published var look: Look { didSet { save() } }
     /// Where the sun is worked out for: the Mac's location, or its time zone's main city.
     @Published private(set) var place: Sun.Place?
     @Published private(set) var locationAccess = LocationFinder.Access.notAsked
@@ -198,6 +199,7 @@ final class Engine: ObservableObject {
         flickerFree = d.bool(forKey: "flickerFree") && flickerFreeAvailable
         antiDithering = d.bool(forKey: "antiDithering") && antiDitheringAvailable
         followSun = d.bool(forKey: "followSun")
+        look = Look(rawValue: d.string(forKey: "look") ?? "") ?? .dark
         place = Self.savedPlace() ?? Sun.place(for: .current)
         excludedApps = Set(d.stringArray(forKey: "excludedApps") ?? [])
         shortcutsEnabled = d.bool(forKey: "shortcutsEnabled")
@@ -854,6 +856,7 @@ final class Engine: ObservableObject {
         defaults.set(nightFull, forKey: "nightFull")
         defaults.set(morning, forKey: "morning")
         defaults.set(followSun, forKey: "followSun")
+        defaults.set(look.rawValue, forKey: "look")
     }
 
     func setLaunchAtLogin(_ on: Bool) {

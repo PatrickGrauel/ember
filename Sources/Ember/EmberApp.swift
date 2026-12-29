@@ -5,15 +5,22 @@ import SwiftUI
 /// Hosts the menu and paints the popover's own frame (including its arrow)
 /// in the menu's background colour.
 final class MenuHostingController: NSHostingController<MenuView> {
+    private final class Backdrop: NSView {
+        override var wantsUpdateLayer: Bool { true }
+        override func updateLayer() { layer?.backgroundColor = Theme.backdrop.cgColor }
+    }
+
     private var backdrop: NSView?
+    /// Only a tint for glass, where the popover's own material shows through.
+    var glass = false { didSet { backdrop?.alphaValue = glass ? Theme.glassTint : 1 } }
 
     override func viewDidAppear() {
         super.viewDidAppear()
         guard backdrop == nil, let frameView = view.window?.contentView?.superview else { return }
-        let fill = NSView(frame: frameView.bounds)
+        let fill = Backdrop(frame: frameView.bounds)
         fill.wantsLayer = true
-        fill.layer?.backgroundColor = NSColor(Theme.background).cgColor
         fill.autoresizingMask = [.width, .height]
+        fill.alphaValue = glass ? Theme.glassTint : 1
         frameView.addSubview(fill, positioned: .below, relativeTo: frameView.subviews.first)
         backdrop = fill
     }
@@ -54,7 +61,11 @@ final class StatusController: NSObject {
 
         popover.contentViewController = host
         popover.behavior = .transient
-        popover.appearance = NSAppearance(named: .darkAqua)
+        // The popover would otherwise take after the menu bar, which follows the wallpaper.
+        engine.$look
+            .combineLatest(NSApp.publisher(for: \.effectiveAppearance))
+            .sink { [weak self] look, _ in self?.apply(look) }
+            .store(in: &cancellables)
 
         item.button?.target = self
         item.button?.action = #selector(clicked)
@@ -66,6 +77,13 @@ final class StatusController: NSObject {
                     accessibilityDescription: "Ember")
             }
             .store(in: &cancellables)
+    }
+
+    private func apply(_ look: Look) {
+        // Setting this republishes effectiveAppearance, so only do it when it changes.
+        if NSApp.appearance?.name != look.appearance?.name { NSApp.appearance = look.appearance }
+        popover.appearance = look.appearance ?? NSApp.effectiveAppearance
+        host.glass = look == .glass
     }
 
     @objc private func clicked() {
@@ -114,6 +132,15 @@ final class StatusController: NSObject {
         add("Keyboard Shortcuts", checked: engine.shortcutsEnabled) {
             engine.setShortcutsEnabled(!engine.shortcutsEnabled)
         }
+        let looks = NSMenu()
+        for look in Look.allCases {
+            let entry = ActionItem(title: look.title) { engine.look = look }
+            entry.state = engine.look == look ? .on : .off
+            looks.addItem(entry)
+        }
+        let appearance = NSMenuItem(title: "Appearance", action: nil, keyEquivalent: "")
+        appearance.submenu = looks
+        menu.addItem(appearance)
         add("Setup Guide…") { [weak self] in self?.showGuide() }
         if !engine.habits.choices.isEmpty {
             add("Forget Learned Brightness…") { [weak self] in self?.confirmForget() }
@@ -210,7 +237,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let page = args.firstIndex(of: "guide").flatMap { args.count > $0 + 1 ? Int(args[$0 + 1]) : nil }
         let content = page.flatMap(Guide.Step.init).map { AnyView(Guide(engine: engine, step: $0)) }
             ?? AnyView(MenuView(engine: engine, showDisplay: args.contains("expanded")))
-        let renderer = ImageRenderer(content: content)
+        let scheme: ColorScheme = args.contains("light") ? .light : .dark
+        engine.look = scheme == .light ? .light : .dark
+        NSApp.appearance = engine.look.appearance
+        let renderer = ImageRenderer(content: content.environment(\.colorScheme, scheme))
         renderer.scale = 2
         guard let image = renderer.nsImage,
               let tiff = image.tiffRepresentation,
@@ -226,6 +256,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func layoutTest() {
         let engine = Engine.shared
         engine.loadPreview(mode: .manual)
+        if let look = CommandLine.arguments.compactMap(Look.init).first { engine.look = look }
         let controller = StatusController(engine: engine)
         status = controller
 
