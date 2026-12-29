@@ -4,7 +4,7 @@ A personal macOS menu bar app that warms and dims the screen.
 
 - Warmth from 6500K down to 500K, with seven presets
 - Software dimming below the system minimum
-- Evening schedule that ramps warmth gradually, at set times or following sunset and sunrise (estimated from your time zone)
+- Evening schedule that ramps warmth gradually, at set times or following sunset and sunrise. Ember asks for your approximate location for this, keeps it on this Mac, and falls back to your time zone if you say no
 - Evening dimming that eases in with the warmth, down to a night brightness you set. Change the brightness in the evening and your choice holds until morning
 - Learn My Brightness: notes the levels you pick through the day (on this Mac only) and, after about a week, eases brightness along the curve they form. The curve follows local sunrise and sunset, so it shifts with season and place. Your own changes always hold until the next evening or morning. Needs Flicker-Free
 - Day and night map in Schedule: your sunrise and sunset, with land and bars in the warmth and brightness Ember will use at each hour

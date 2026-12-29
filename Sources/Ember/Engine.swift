@@ -56,7 +56,7 @@ final class Engine: ObservableObject {
     static let shared = Engine()
 
     @Published var enabled: Bool { didSet { save(); syncHardware(); retarget(animated: !flickerFree) } }
-    @Published var mode: Mode { didSet { save(); retarget(animated: true) } }
+    @Published var mode: Mode { didSet { save(); retarget(animated: true); askForLocationOnce() } }
     /// Manual warmth in Kelvin.
     @Published var warmth: Double { didSet { save(); retarget(animated: animateNextChange) } }
     /// Software brightness by day, 0.1...1. Evening dimming takes a share of this; see `level`.
@@ -102,6 +102,9 @@ final class Engine: ObservableObject {
     @Published private(set) var excludedApps: Set<String>
     @Published private(set) var frontApp: NSRunningApplication?
     @Published private(set) var shortcutsEnabled: Bool
+    /// Where the sun is worked out for: the Mac's location, or its time zone's main city.
+    @Published private(set) var place: Sun.Place?
+    @Published private(set) var locationAccess = LocationFinder.Access.notAsked
     /// What is on screen right now.
     @Published private(set) var currentKelvin: Double = ColorTemperature.neutral
     /// Brightness on screen right now, to the nearest percent.
@@ -126,7 +129,8 @@ final class Engine: ObservableObject {
     private var previewing = false
     private var originalDitheringState: [Dithering.State]?
     private let shortcuts = Shortcuts()
-    private(set) var place = Sun.place(for: .current)
+    private let finder = LocationFinder()
+    private var habitDayCache: (day: Date, times: (rise: Int, set: Int))?
     private var sunCache: (day: Date, times: (rise: Int, set: Int)?)?
     private var pendingBacklight: DispatchWorkItem?
     private var pendingChoice: (level: Double, date: Date, timer: DispatchWorkItem)?
@@ -185,6 +189,7 @@ final class Engine: ObservableObject {
         flickerFree = d.bool(forKey: "flickerFree") && flickerFreeAvailable
         antiDithering = d.bool(forKey: "antiDithering") && antiDitheringAvailable
         followSun = d.bool(forKey: "followSun")
+        place = Self.savedPlace() ?? Sun.place(for: .current)
         excludedApps = Set(d.stringArray(forKey: "excludedApps") ?? [])
         shortcutsEnabled = d.bool(forKey: "shortcutsEnabled")
         learning = d.bool(forKey: "learning")
@@ -211,6 +216,10 @@ final class Engine: ObservableObject {
         syncHardware()
         retarget(animated: false)
         if shortcutsEnabled { shortcuts.enable() }
+        finder.onPlace = { [weak self] in self?.moved(to: $0) }
+        finder.onAccess = { [weak self] in self?.accessChanged($0) }
+        locationAccess = finder.access
+        finder.refresh()
 
         // macOS drops gamma tables on wake and display changes, so re-apply.
         let timer = Timer(timeInterval: 5, repeats: true) { _ in
@@ -263,14 +272,57 @@ final class Engine: ObservableObject {
         glide = nil
         ignoreBacklightUntil = Date().addingTimeInterval(3)
         keepAlive()
+        finder.refresh()
     }
 
     /// The Mac moved to another time zone: sunrise, sunset and the learned curve go with it.
     private func timeZoneChanged() {
         NSTimeZone.resetSystemTimeZone()
-        place = Sun.place(for: .current)
+        setPlace(Self.savedPlace() ?? Sun.place(for: .current))
+        finder.refresh()
+    }
+
+    // MARK: Location
+
+    /// The last known location, as long as the Mac is still in the time zone it was found in.
+    private static func savedPlace() -> Sun.Place? {
+        let d = UserDefaults.standard
+        guard d.string(forKey: "placeZone") == TimeZone.current.identifier,
+              let latitude = d.object(forKey: "placeLatitude") as? Double,
+              let longitude = d.object(forKey: "placeLongitude") as? Double else { return nil }
+        return Sun.Place(latitude: latitude, longitude: longitude)
+    }
+
+    private func setPlace(_ new: Sun.Place?) {
+        place = new
         sunCache = nil
+        habitDayCache = nil
         keepAlive()
+    }
+
+    private func moved(to new: Sun.Place) {
+        defaults.set(TimeZone.current.identifier, forKey: "placeZone")
+        defaults.set(new.latitude, forKey: "placeLatitude")
+        defaults.set(new.longitude, forKey: "placeLongitude")
+        if new != place { setPlace(new) }
+    }
+
+    private func accessChanged(_ access: LocationFinder.Access) {
+        locationAccess = access
+        // Permission withdrawn: forget the location too.
+        guard access == .refused, defaults.object(forKey: "placeZone") != nil else { return }
+        for key in ["placeZone", "placeLatitude", "placeLongitude"] { defaults.removeObject(forKey: key) }
+        setPlace(Sun.place(for: .current))
+    }
+
+    /// Called when the map is on show, so the question comes with its reason in view.
+    func askForLocationOnce() {
+        guard started, mode == .schedule, locationAccess == .notAsked else { return }
+        finder.ask()
+    }
+
+    func useMyLocation() {
+        if locationAccess == .refused { LocationFinder.openSettings() } else { finder.ask() }
     }
 
     private func displaysChanged() {
@@ -542,7 +594,15 @@ final class Engine: ObservableObject {
     }
 
     private func sunPosition(_ minute: Double) -> Double {
-        guard let sun = localSun else { return minute }
+        guard let place else { return minute }
+        let day = Calendar.current.startOfDay(for: Date())
+        let sun: (rise: Int, set: Int)
+        if let habitDayCache, habitDayCache.day == day {
+            sun = habitDayCache.times
+        } else {
+            sun = Sun.habitDay(on: Date(), at: place, in: .current)
+            habitDayCache = (day, sun)
+        }
         return Sun.position(of: minute, rise: sun.rise, set: sun.set)
     }
 
@@ -622,7 +682,8 @@ final class Engine: ObservableObject {
 
     var followSunAvailable: Bool { place != nil }
 
-    private var sunTimes: (rise: Int, set: Int)? { followSun ? localSun : nil }
+    /// Nil where the sun doesn't rise or set today; the set times apply then.
+    var sunTimes: (rise: Int, set: Int)? { followSun ? localSun : nil }
 
     private var localSun: (rise: Int, set: Int)? {
         guard let place else { return nil }

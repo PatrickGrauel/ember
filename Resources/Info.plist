@@ -20,6 +20,10 @@
     <string>13.0</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSLocationUsageDescription</key>
+    <string>Ember uses your approximate location to work out sunrise and sunset. It stays on this Mac.</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>Ember uses your approximate location to work out sunrise and sunset. It stays on this Mac.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>

@@ -155,8 +155,20 @@ struct MenuView: View {
     private var schedule: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let place = engine.place { SunMap(engine: engine, place: place) } else { timeline }
+            if engine.place != nil, engine.locationAccess != .allowed { locationNote }
             if !showDisplay { scheduleDetails }
         }
+    }
+
+    private var locationNote: some View {
+        HStack(spacing: 4) {
+            Text("Estimated from your time zone.")
+                .foregroundStyle(Theme.secondary)
+            Button("Use my location") { engine.useMyLocation() }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.accent)
+        }
+        .font(.system(size: 10.5))
     }
 
     private var displayDisclosure: some View {
@@ -222,7 +234,7 @@ struct MenuView: View {
         }
     }
 
-    private var sunSetsTimes: Bool { engine.followSun && engine.place != nil }
+    private var sunSetsTimes: Bool { engine.sunTimes != nil }
 
     private var nightBrightness: some View {
             VStack(spacing: 6) {

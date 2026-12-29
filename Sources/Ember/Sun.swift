@@ -1,7 +1,7 @@
 import Foundation
 
-/// Sunrise and sunset for the Mac's time zone. The location is the zone's reference
-/// city from the system time zone table, so no location permission is needed.
+/// Sunrise and sunset. Without a real location, the place is the reference city of the
+/// Mac's time zone, which can be far off in a wide zone.
 enum Sun {
     struct Place: Equatable {
         let latitude: Double
@@ -54,6 +54,17 @@ enum Sun {
         let cosine = cos(90.833 * .pi / 180) / (cos(latitude) * cos(declination)) - tan(latitude) * tan(declination)
         guard abs(cosine) <= 1 else { return nil }
         let half = acos(cosine) * 180 / .pi * 4
+        func wrap(_ m: Double) -> Int { ((Int(m.rounded()) % 1440) + 1440) % 1440 }
+        return (wrap(noon - half), wrap(noon + half))
+    }
+
+    /// Sunrise and sunset for reading habits against. Near the poles the real ones crowd
+    /// together or vanish, so the day is kept between 6 and 18 hours, centred on solar noon.
+    static func habitDay(on date: Date, at place: Place, in zone: TimeZone) -> (rise: Int, set: Int) {
+        let (noon, declination) = geometry(on: date, longitude: place.longitude, in: zone)
+        let latitude = place.latitude * .pi / 180
+        let cosine = cos(90.833 * .pi / 180) / (cos(latitude) * cos(declination)) - tan(latitude) * tan(declination)
+        let half = min(max(acos(min(max(cosine, -1), 1)) * 180 / .pi * 4, 180), 540)
         func wrap(_ m: Double) -> Int { ((Int(m.rounded()) % 1440) + 1440) % 1440 }
         return (wrap(noon - half), wrap(noon + half))
     }

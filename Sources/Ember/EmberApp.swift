@@ -139,6 +139,7 @@ final class StatusController: NSObject {
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         NSApp.activate(ignoringOtherApps: true)
         host.view.window?.makeKey()
+        engine.askForLocationOnce()
     }
 }
 
