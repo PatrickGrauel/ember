@@ -25,7 +25,7 @@ struct Preset: Identifiable {
 }
 
 enum SchedulePhase {
-    case day, warming, night
+    case day, warming, night, easing
 }
 
 /// How flicker-free mode shares the brightness keys with macOS.
@@ -54,6 +54,8 @@ struct EveningChoice: Equatable {
 @MainActor
 final class Engine: ObservableObject {
     static let shared = Engine()
+    /// How long the morning takes to go from night to day, in minutes.
+    static let morningEase = 45.0
 
     @Published var enabled: Bool { didSet { save(); syncHardware(); retarget(animated: !flickerFree) } }
     @Published var mode: Mode { didSet { save(); retarget(animated: true); askForLocationOnce() } }
@@ -178,7 +180,8 @@ final class Engine: ObservableObject {
         brightness = min(max(d.double(forKey: "brightness"), 0.1), 1)
         nightShare = min(max(d.double(forKey: "nightShare"), 0.1), 1)
         if let share = d.object(forKey: "eveningChoiceShare") as? Double,
-           let until = d.object(forKey: "eveningChoiceUntil") as? Date, until > Date() {
+           let until = d.object(forKey: "eveningChoiceUntil") as? Date,
+           until.addingTimeInterval(Self.morningEase * 60) > Date() {
             eveningChoice = EveningChoice(share: share, until: until)
         }
         dayKelvin = Self.clampKelvin(d.double(forKey: "dayKelvin"))
@@ -335,7 +338,10 @@ final class Engine: ObservableObject {
 
     private func keepAlive() {
         if let until = pausedUntil, until <= Date() { pausedUntil = nil }
-        if let choice = eveningChoice, choice.until <= Date() { eveningChoice = nil }
+        // Kept through the morning, which eases out of the level that was held overnight.
+        if let choice = eveningChoice, choice.until.addingTimeInterval(Self.morningEase * 60) <= Date() {
+            eveningChoice = nil
+        }
         followHabits()
         retarget(animated: true)
         displays.apply(kelvin: appliedKelvin, brightness: appliedBrightness)
@@ -493,7 +499,8 @@ final class Engine: ObservableObject {
             matchingPolicy: .nextTime) ?? Date().addingTimeInterval(12 * 3600)
     }
 
-    func pauseUntilMorning() { pause(until: nextMorning) }
+    /// Until day has fully returned, so warmth doesn't come back just to fade out.
+    func pauseUntilMorning() { pause(until: nextMorning.addingTimeInterval(Self.morningEase * 60)) }
 
     func toggleFrontAppExcluded() {
         guard let id = frontApp?.bundleIdentifier else { return }
@@ -542,7 +549,7 @@ final class Engine: ObservableObject {
 
     private func heldChoice(at date: Date) -> EveningChoice? {
         guard let eveningChoice, eveningChoice.until > date else { return nil }
-        return learningActive || isDimming(at: date) ? eveningChoice : nil
+        return learningActive || (mode == .schedule && nightShare < 1) ? eveningChoice : nil
     }
 
     /// The choice that is overriding dimming or learning right now, if there is one.
@@ -556,7 +563,10 @@ final class Engine: ObservableObject {
 
     private func scheduledShare(minute: Double) -> Double {
         guard mode == .schedule else { return 1 }
-        return 1 + (nightShare - 1) * schedulePosition(minute).progress
+        let (phase, progress) = schedulePosition(minute)
+        // A brightness held overnight is where the morning starts from.
+        let night = phase == .easing && nightShare < 1 ? eveningChoice?.share ?? nightShare : nightShare
+        return 1 + (night - 1) * progress
     }
 
     /// The user picked a brightness, with the slider or the keys. With nothing else steering
@@ -566,13 +576,21 @@ final class Engine: ObservableObject {
         let now = Date()
         noteChoice(value, at: now)
         if learningActive || isDimming(at: now) {
-            let evening = schedulePhase(at: now) == .day
-            eveningChoice = EveningChoice(share: value / brightness, until: evening ? next(warmingStart) : nextMorning)
+            eveningChoice = EveningChoice(
+                share: value / brightness, until: isDaytime(at: now) ? next(warmingStart) : nextMorning)
             glide = value
             brightnessChanged()
         } else {
+            // A brightness picked while the morning was easing in gives way to this one.
+            eveningChoice = nil
             brightness = value
         }
+    }
+
+    /// From sunrise, or the set morning time, until warming starts.
+    func isDaytime(at date: Date) -> Bool {
+        let phase = schedulePhase(at: date)
+        return phase == .day || phase == .easing
     }
 
     func resumeAutomaticBrightness() {
@@ -730,6 +748,8 @@ final class Engine: ObservableObject {
         let position = since(minutes)
         if position < rampEnd, rampEnd > 0 { return (.warming, position / rampEnd) }
         if position < nightEnd { return (.night, 1) }
+        let ease = min(Self.morningEase, 1440 - nightEnd)
+        if position < nightEnd + ease { return (.easing, 1 - (position - nightEnd) / ease) }
         return (.day, 0)
     }
 
@@ -737,13 +757,14 @@ final class Engine: ObservableObject {
         schedulePosition(Self.minutes(of: date)).phase
     }
 
-    /// Day warmth until evening start, a gradual ramp to night warmth, then held until morning.
+    /// Day warmth until evening start, a gradual ramp to night warmth, held until morning,
+    /// then a shorter ramp back.
     func scheduledKelvin(minutes: Double) -> Double {
         let (phase, t) = schedulePosition(minutes)
         switch phase {
         case .day: return dayKelvin
         case .night: return nightKelvin
-        case .warming:
+        case .warming, .easing:
             // Interpolate in mireds (1/K), which is closer to how the change is perceived.
             let mired = (1 / dayKelvin) + ((1 / nightKelvin) - (1 / dayKelvin)) * t
             return 1 / mired

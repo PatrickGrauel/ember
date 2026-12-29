@@ -101,7 +101,9 @@ struct MenuView: View {
             switch engine.schedulePhase(at: Date()) {
             case .day: return "Day · warming starts at \(TimeStepper.format(engine.warmingStart))"
             case .warming: return "Warming · fully warm by \(TimeStepper.format(engine.nightFull))"
-            case .night: return "Night · back to day at \(TimeStepper.format(engine.dayStart))"
+            case .easing:
+                return "Easing into day until \(TimeStepper.format((engine.dayStart + Int(Engine.morningEase)) % 1440))"
+            case .night: return "Night · day returns from \(TimeStepper.format(engine.dayStart))"
             }
         }
     }
@@ -306,7 +308,7 @@ struct MenuView: View {
     private var brightnessText: String {
         let percent = "\(Int((engine.level * 100).rounded()))%"
         if engine.activeChoice != nil {
-            return percent + (engine.schedulePhase(at: Date()) == .day ? " until evening" : " until morning")
+            return percent + (engine.isDaytime(at: Date()) ? " until evening" : " until morning")
         }
         if engine.learningActive { return percent + " learned" }
         return percent + (engine.flickerFree ? "" : " of macOS level")
