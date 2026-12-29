@@ -27,3 +27,7 @@ A short setup guide opens the first time you run Ember. You can reopen it from t
 ```
 
 Requires Xcode command line tools and macOS 13 or later.
+
+## License
+
+[MIT](LICENSE)
